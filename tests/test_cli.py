@@ -122,6 +122,16 @@ def test_audit_default_context_is_rubric_union():
     assert args.reflection_context == cli.AuditConfig().reflection_context_mode == "rubric-union"
 
 
+@pytest.mark.parametrize("args, expected", [
+    ([], "dsh"), (["--backend", "dsh"], "dsh"), (["--backend", "python"], "python"),
+])
+def test_audit_selects_backend(monkeypatch, args, expected):
+    configs = []
+    monkeypatch.setattr(cli, "run_audit", lambda *paths, config: configs.append(config) or 0)
+    assert cli.main(["audit", "paper.pdf", "--output", "out", *args]) == 0
+    assert configs[0].backend == expected
+
+
 def test_external_audit_rejects_experimental_backend_flags() -> None:
     with pytest.raises(SystemExit) as exc_info:
         cli.main([

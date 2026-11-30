@@ -4,23 +4,48 @@ ScholarTrace performs one create-once, paper-only adaptive reading and audit. It
 entry points are `scholar-trace audit PAPER.pdf --output OUTPUT_DIR` and the
 post-hoc `scholar-trace external-audit RESULT.json --output OUTPUT_DIR`.
 
+The default runtime is DeepSeek Harness. A Master root session schedules
+Locator, Evidence, Reflection and Synthesis child sessions through the
+`audit_action` tool. Each successful round commits its state to the root
+session. The run directory holds the native events, PDF attachments and
+`evidence-trace.json` links to the reported sources. The Python controller is
+available through `--backend python` or `AuditConfig(backend="python")`.
+For programmatic calls, `run_audit(..., client=client)` selects Python when
+the caller omits `config`. When supplying both a custom client and a config,
+set `backend="python"` in that config.
+
+Both backends distinguish an explicit decision from a report produced at the
+five-round budget. In DSH a reading batch accepts up to the configured worker
+parallelism in questions. A child failure waits for the other branches to
+settle, then the root records the failed action and stops. In the Python
+backend the worker pool limits simultaneous work, and an individual Worker
+error can appear in the round result. DSH resume requires a committed round,
+a completed turn and intact child sessions. An interrupted batch needs review.
+
+The report retains the qualification written for each final conclusion.
+Original Worker caveats remain on the findings. When a conclusion cites a
+current Master judgment, `source_entry_finding_ids` records its path to
+the underlying findings. Those findings link to the Evidence sessions and PDF
+pages. A conclusion whose source cannot be resolved fails validation.
+
 The formal default is v20, with `reflection_context_mode="rubric-union"` in
 `AuditConfig`, `PaperReflector`, and `run_local_paper_agent`. The only other
 Reflection context mode is explicit `full-history`. Migrate the former v20
 configuration value `rubric-focused` to `rubric-union`; it is not an alias.
 This does not restore either retired anchor-only implementation. New reports
 use `rubric-union` and `rubric_union_context_fallback:*`; historical context
-names and diagnostics remain unchanged in saved traces. Current manifests record
+names and diagnostics remain unchanged in saved traces. Python backend manifests record
 `master-v30-complementary-evidence`, `locator-v9-reading-rubric`,
 `evidence-v18-traceable-context`, `reflection-v15-unconfirmed-scope` and
-`synthesis-v17-advisory-details`, with source hashes, the
+`synthesis-v18-accessible-method`, with source hashes, the
 `paper-reading-12-v1` rubric version and `rubric-content-v3-advisory` content version.
 These revisions preserve the v20 controller and Reflection input policies,
 while retaining Worker evidence in the incremental Master input and adding
 an independent sourced method explanation to the final report.
 Historical runs retain their original prompts and version labels. The
 [September 19 ReMe run](PAPER_READING.md#september-19-reme-observation) exercised
-this revision; it is not a controlled comparison of individual changes.
+the complementary-evidence revision before the September 22 Synthesis wording
+update; it is not a controlled comparison of individual changes.
 Other low-level experimental context defaults are unchanged.
 
 ## Execution flow
@@ -39,8 +64,13 @@ local PDF -> Master
 
 The Master owns the global investigation state and chooses new evidence,
 reasoning over existing evidence, both, or a supported decision. A `READ_PAPER` action can dispatch independent
-questions in parallel. Locator navigates a compact page index; Evidence reads
-only the selected page text and corresponding page images. Evidence reports
+questions in parallel. For each question DSH spawns a Locator that selects pages
+from the compact index through `structured_output`. As soon as that Locator
+returns, the Evidence session for that question starts reading the selected text and images.
+Both sessions have the Master as their parent. The controller joins the branches
+before committing the round, keeping findings in the original question order.
+The Workflow and PTC plugins are loaded only by the experimental Workflow
+comparison. Evidence reports
 both findings and caveats, so missing implementation details remain visible.
 
 Reflection is not a source of paper facts. It reviews its supplied structured
@@ -298,7 +328,7 @@ complete method understanding. Raw model output remains in the call record.
 
 ## Optional prompt layout and cache observations
 
-`AuditConfig.prompt_layout` and `--prompt-layout` accept `standard` (default) or
+On the Python backend, `AuditConfig.prompt_layout` and `--prompt-layout` accept `standard` (default) or
 `cache-friendly`. The shared internal `_invoke_model` path reorders existing
 top-level JSON fields for the latter before recording and sending the prompt.
 The LLM adapter uses the recorder's layout to send

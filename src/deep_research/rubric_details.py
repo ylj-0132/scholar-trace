@@ -173,10 +173,14 @@ def check_detail_retention(judgment: FinalJudgment, raw: object, content: dict, 
             continue
         section, index = item.get("method_section_id"), item.get("final_finding_index")
         target = None
-        if detail["destination"] == "method" and index is None and judgment.method_understanding:
+        if detail["destination"] == "method" and judgment.method_understanding:
             target = next((s for s in judgment.method_understanding.sections if s.section_id == section), None)
-        elif detail["destination"] == "evaluation" and section is None and type(index) is int and 1 <= index <= len(judgment.key_findings):
+            if target is not None and index is not None:
+                review.append(f"human_review:{ident}:extra_report_destination")
+        elif detail["destination"] == "evaluation" and type(index) is int and 1 <= index <= len(judgment.key_findings):
             target = judgment.key_findings[index - 1]
+            if section is not None:
+                review.append(f"human_review:{ident}:extra_report_destination")
         if target is None:
             warnings.append(f"{ident}:invalid_report_destination")
             continue

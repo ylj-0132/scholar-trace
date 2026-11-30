@@ -13,6 +13,7 @@ authors = [
     { name = "ylj-0132" },
 ]
 dependencies = [
+    "deepseek-harness-sdk==0.2.2rc2",
     "litellm>=1.40",
     "json-repair>=0.25",
     "pypdf>=4.0",
@@ -20,6 +21,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+dsh = []  # Compatibility with existing installs using scholar-trace[dsh].
 dev = [
     "pytest>=8.0",
 ]

@@ -187,11 +187,29 @@ def _cited_response(index: int, *, content: str | None = None) -> dict[str, obje
     }
 
 
+@pytest.mark.parametrize("backend", ["python", "dsh"])
 def test_formal_audit_plans_searches_and_audits_without_mutating_source(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, backend: str
 ) -> None:
     source = tmp_path / "adaptive.json"
-    source_bytes = _completed_source(source)
+    if backend == "python":
+        source_bytes = _completed_source(source)
+    else:
+        from deep_research import dsh_backend, experiment
+
+        paper = tmp_path / "paper.pdf"
+        paper.write_bytes(b"%PDF")
+        finding = {"id": "r1-t1-f1", "text": "Finding.", "question": "How?", "pages": [1],
+                   "caveat": "", "evidence": [{"content": "Evidence.", "evidence_type": "text", "locator": "p1"}]}
+        checkpoint = {"status": "decided", "actions": [], "reflections": [], "locator_workflows": [],
+                      "findings": [finding], "report": {"report": "Paper-only assessment.",
+                      "source_ids": [finding["id"]],
+                      "conclusions": [{"text": "Supported.", "source_finding_ids": [finding["id"]]}]}}
+        monkeypatch.setattr(dsh_backend, "run_dsh", lambda *_: (checkpoint, "root"))
+        audit_output = tmp_path / "dsh"
+        assert experiment.run_audit(paper, audit_output, config=experiment.AuditConfig(backend="dsh")) == 0
+        source = audit_output / "result.json"
+        source_bytes = source.read_bytes()
     output = tmp_path / "external"
     questions = _questions()
     client = _QueuedClient([{"questions": questions}, _auditor_result()])

@@ -132,6 +132,13 @@ def test_missing_or_explicitly_omitted_detail_is_visible():
     assert result.detail_dispositions[0]["reason"] == "Too long."
 
 
+def test_extra_destination_preserves_report_and_requests_review():
+    result = check(judgment(), [disposition(final_finding_index=1)])
+    assert result.detail_retention_status == "complete"
+    assert any("extra_report_destination" in warning for warning in result.human_review_warnings)
+    assert result.assessment == "Audit"
+
+
 def test_master_can_promote_preexisting_concrete_evidence_without_worker_metadata():
     result = worker([])
     s = AgentState(steps=(TraceStep(1, MasterAction("READ_PAPER"), (result,)),))

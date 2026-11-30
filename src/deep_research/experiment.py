@@ -11,7 +11,6 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from .config import llm_api_base, llm_api_key, llm_request_timeout
 from .llm import LLMClient, PROMPT_LAYOUT_VERSIONS
@@ -23,6 +22,7 @@ class AuditConfig:
     worker_parallelism: int = 2
     reflection_context_mode: str = "rubric-union"
     prompt_layout: str = "standard"
+    backend: str = "dsh"
 
 
 DEFAULT_AUDIT_CONFIG = AuditConfig()
@@ -39,7 +39,7 @@ PROMPT_VERSIONS = {
     "locator": "locator-v9-reading-rubric",
     "reflection": "reflection-v15-unconfirmed-scope",
     "evidence": "evidence-v18-traceable-context",
-    "synthesis": "synthesis-v17-advisory-details",
+    "synthesis": "synthesis-v18-accessible-method",
 }
 INVESTIGATION_TARGET = (
     "Explain the whole paper method to another reader: problem and inputs/outputs, "
@@ -72,14 +72,18 @@ def run_audit(
     paper_path: Path,
     output_dir: Path,
     *,
-    config: AuditConfig = DEFAULT_AUDIT_CONFIG,
+    config: AuditConfig | None = None,
     client: object | None = None,
 ) -> int:
-    """Run one create-once adaptive local-PDF audit."""
+    """Run a DSH audit by default. An injected client selects the Python runtime."""
 
+    if config is None:
+        config = DEFAULT_AUDIT_CONFIG if client is None else AuditConfig(backend="python")
     paper_path = Path(paper_path)
     output_dir = Path(output_dir)
     if not paper_path.is_file() or paper_path.suffix.casefold() != ".pdf":
+        return 1
+    if config.backend not in {"dsh", "python"}:
         return 1
     if not 1 <= config.worker_parallelism <= 4 or output_dir.exists():
         return 1
@@ -90,39 +94,51 @@ def run_audit(
 
     try:
         output_dir.mkdir(parents=True, exist_ok=False)
-    except FileExistsError:
+    except OSError:
         return 1
 
     api_keys: tuple[str, ...] = ()
+    manifest = {"schema_version": "local-audit-v1", "paper": paper_path.name, "backend": config.backend}
     try:
-        role_llms, api_keys = _role_clients(client)
         manifest = _manifest(paper_path, config)
         _write_new_json(output_dir / "manifest.json", manifest)
         _write_json(output_dir / "progress.json", _progress("running"))
         started = time.perf_counter()
-        trace = run_local_paper_agent(
-            require_method_review=True,
-            pdf_path=paper_path,
-            llm=role_llms["master"],
-            role_llms=role_llms,
-            max_rounds=5,
-            worker_parallelism=config.worker_parallelism,
-            max_reflections=2,
-            reflection_context_mode=config.reflection_context_mode,
-            prompt_layout=config.prompt_layout,
-            worker_context_mode="selected-context",
-            worker_role_mode="legacy",
-            master_context_mode="incremental-with-evidence",
-            paper_context_mode="master-overview-history-only",
-            investigation_target=INVESTIGATION_TARGET,
-        )
-        wall_seconds = time.perf_counter() - started
-        trace_payload = json.loads(trace.to_json())
+        if config.backend == "dsh":
+            api_keys = tuple(filter(None, (os.getenv("SCHOLARTRACE_DSH_API_KEY"), os.getenv("OPENAI_API_KEY"))))
+            if client is not None:
+                raise ValueError("Injected Python clients are incompatible with the DSH backend")
+            from .dsh_backend import run_dsh
+            from .dsh_result import checkpoint_trace
+
+            checkpoint, root_id = run_dsh(paper_path, output_dir, config, manifest["paper_sha256"])
+            trace_payload = checkpoint_trace(checkpoint, root_id, paper_path.name)
+            judgment_status = checkpoint["status"]
+        else:
+            role_llms, api_keys = _role_clients(client)
+            trace = run_local_paper_agent(
+                require_method_review=True,
+                pdf_path=paper_path,
+                llm=role_llms["master"],
+                role_llms=role_llms,
+                max_rounds=5,
+                worker_parallelism=config.worker_parallelism,
+                max_reflections=2,
+                reflection_context_mode=config.reflection_context_mode,
+                prompt_layout=config.prompt_layout,
+                worker_context_mode="selected-context",
+                worker_role_mode="legacy",
+                master_context_mode="incremental-with-evidence",
+                paper_context_mode="master-overview-history-only",
+                investigation_target=INVESTIGATION_TARGET,
+            )
+            trace_payload = json.loads(trace.to_json())
+            judgment_status = _judgment_status(trace)
         result = {
             "status": "completed",
-            "judgment_status": _judgment_status(trace),
+            "judgment_status": judgment_status,
             "paper": paper_path.name,
-            "wall_seconds": wall_seconds,
+            "wall_seconds": time.perf_counter() - started,
             "trace": trace_payload,
         }
         sanitized_result, serialization_warnings = _sanitize_audit_payload(
@@ -138,7 +154,7 @@ def run_audit(
             {"status": "failed", "paper": paper_path.name, "error": error},
         )
         _write_json(output_dir / "progress.json", _progress("failed"))
-        _write_json(output_dir / "manifest.json", {**_manifest(paper_path, config), "status": "failed"})
+        _write_json(output_dir / "manifest.json", {**manifest, "status": "failed"})
         return 1
 
     _write_new_json(output_dir / "result.json", result)
@@ -169,20 +185,45 @@ def _role_clients(client: object | None) -> tuple[dict[str, object], tuple[str, 
 
 
 def _manifest(paper_path: Path, config: AuditConfig) -> dict[str, object]:
-    return {
+    sources = _reproducibility_sources()
+    common = {
         "schema_version": "local-audit-v1",
+        "backend": config.backend,
         "status": "pending",
         "paper": paper_path.name,
-        "role_models": dict(ROLE_MODELS),
-        "prompt_versions": dict(PROMPT_VERSIONS),
         "paper_sha256": _sha256(paper_path),
         "adaptive_max_rounds": 5,
         "max_reflections": 2,
+        "worker_parallelism": config.worker_parallelism,
+        "reflection_context_mode": config.reflection_context_mode,
+        "prompt_layout": config.prompt_layout,
+    }
+    if config.backend == "dsh":
+        from .dsh_backend import SDK_VERSION, dsh_protocol, role_models
+
+        package_dir = Path(__file__).parent
+        for path in [
+            package_dir / "dsh_backend.py", package_dir / "dsh_result.py", package_dir / "dsh_recovery.py",
+            *sorted((package_dir / "dsh").glob("*.mjs")),
+            *sorted((package_dir / "dsh").glob("*.py")),
+        ]:
+            sources[f"src/deep_research/{path.relative_to(package_dir).as_posix()}"] = path
+        return {
+            **common,
+            "role_models": role_models(),
+            "dsh_protocol": dsh_protocol(),
+            "required_sdk_version": SDK_VERSION,
+            "investigation_target": INVESTIGATION_TARGET,
+            "checkpoint_version": 1,
+            "source_sha256": {name: _sha256(path) for name, path in sources.items()},
+        }
+    return {
+        **common,
+        "role_models": dict(ROLE_MODELS),
+        "prompt_versions": dict(PROMPT_VERSIONS),
         "reflection_policy": "post-method-model-and-master-requested",
         "action_policy": "read-reflect-independent-batch-v1",
         "investigation_target": INVESTIGATION_TARGET,
-        "reflection_context_mode": config.reflection_context_mode,
-        "prompt_layout": config.prompt_layout,
         "prompt_layout_version": PROMPT_LAYOUT_VERSIONS[config.prompt_layout],
         "finding_provenance": "worker-id-method-and-judgment-v2",
         "rubric_version": "paper-reading-12-v1",
@@ -190,14 +231,13 @@ def _manifest(paper_path: Path, config: AuditConfig) -> dict[str, object]:
         "method_review_policy": "required-before-decide-v1",
         "detail_retention_policy": "persistent-details-human-advisory-v2",
         "report_contract": "method-understanding-and-judgment-v1",
-        "worker_parallelism": config.worker_parallelism,
         "worker_context_mode": "selected-context",
         "worker_role_mode": "legacy",
         "master_context_mode": "incremental-with-evidence",
         "paper_context_mode": "master-overview-history-only",
         "source_sha256": {
             relative_path: _sha256(path)
-            for relative_path, path in _reproducibility_sources().items()
+            for relative_path, path in sources.items()
         },
     }
 

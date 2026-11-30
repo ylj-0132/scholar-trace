@@ -854,6 +854,24 @@ class PaperAgentMaster:
         _mark_validation(self.recorder, self._last_call_id, error)
 
 
+def select_reflection_findings(
+    findings: Sequence[dict[str, object]], rubric_ids: Sequence[str], anchor_ids: Sequence[str],
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Select a stable rubric union and report why a selection fell back."""
+    if not rubric_ids:
+        return (), ("rubric_union_context_fallback:missing_selection",)
+    known = {item["finding_id"] for item in findings}
+    if (len(rubric_ids) > 2 or len(anchor_ids) > 6
+            or len(set(rubric_ids)) != len(rubric_ids) or len(set(anchor_ids)) != len(anchor_ids)
+            or any(key not in REFLECTION_RUBRIC_GUIDANCE for key in rubric_ids)
+            or any(key not in known for key in anchor_ids)):
+        return (), ("rubric_union_context_fallback:invalid_selection",)
+    selected = tuple(item["finding_id"] for item in findings
+                     if item["finding_id"] in anchor_ids
+                     or set(rubric_ids).intersection(item.get("task_rubric_ids", ())))
+    return (selected, ()) if selected else ((), ("rubric_union_context_fallback:no_matching_findings",))
+
+
 class PaperReflector:
     """One bounded reflection over accumulated state; it never reads new pages."""
 
@@ -958,24 +976,9 @@ class PaperReflector:
         if trigger == "master_requested" and self.reflection_context_mode == "rubric-union":
             rubric_ids = () if proposed_decision is None else proposed_decision.reflection_rubric_ids
             anchor_ids = () if proposed_decision is None else proposed_decision.reflection_finding_ids
-            if not rubric_ids or proposed_decision is None:
-                context_diagnostics = ("rubric_union_context_fallback:missing_selection",)
-            elif (
-                len(rubric_ids) > 2 or len(anchor_ids) > 6
-                or len(set(rubric_ids)) != len(rubric_ids)
-                or len(set(anchor_ids)) != len(anchor_ids)
-                or any(key not in REFLECTION_RUBRIC_GUIDANCE for key in rubric_ids)
-                or any(key not in context_finding_ids for key in anchor_ids)
-            ):
-                context_diagnostics = ("rubric_union_context_fallback:invalid_selection",)
-            else:
-                selected_ids = tuple(
-                    item["finding_id"] for item in prompt_payload["state"]["findings"]
-                    if item["finding_id"] in anchor_ids
-                    or set(rubric_ids).intersection(item.get("task_rubric_ids", ()))
-                )
-                if not selected_ids:
-                    context_diagnostics = ("rubric_union_context_fallback:no_matching_findings",)
+            selected_ids, context_diagnostics = select_reflection_findings(
+                prompt_payload["state"]["findings"], rubric_ids, anchor_ids,
+            )
             if not context_diagnostics:
                 context_mode = "rubric-union"
                 context_rubric_ids = rubric_ids
@@ -1453,6 +1456,7 @@ def _build_synthesis_prompt_from_history(
             "Return exactly one finding_dispositions entry for every Worker finding_id in history.findings. Use retained for a preserved finding, merged when combined with another finding, corrected when stronger supplied evidence corrects it, unresolved for a material unresolved issue, or discarded for a finding that should not survive. Give a substantive reason for each disposition; do not mark an issue discarded merely to shorten the report or because it does not reverse the overall assessment.",
             "Retained, merged, and corrected findings must be referenced by a final key finding or method_understanding section. A merged finding shares a target with another source ID. Preserve unresolved issues in unresolved_questions or an explicit linked finding/caveat or method section. Do not link discarded findings as support. These links document provenance; they do not make unsupported conclusions valid.",
             "Return method_understanding independently of the evaluative assessment. Include every requested section, using connected explanations and numbered steps where useful; reconstruct the whole method, not just the disputed component. Explain notation and how each stage consumes prior outputs. Preserve both descriptive method facts and favorable or unfavorable evaluative findings without duplicating them just to satisfy source accounting.",
+            "Explain the method in clear, natural language for a reader with basic technical knowledge who has not read this paper. First explain what problem each module solves, then how it works; define technical terms and symbols when first introduced. Follow the actual execution order to connect inputs, intermediate states and outputs rather than merely listing module names. Use examples where helpful, clearly distinguishing paper examples from constructed illustrations. Simplify the wording while preserving essential parameters, branch conditions, scope and uncertainty; do not omit details needed for understanding merely to make the report shorter.",
             "For each method section, cite all Worker source_finding_ids that establish its content, including any corrected interpretation; never cite a task label, Master or Reflection as evidence. basis=paper means reported by the paper, not independently verified. Label inferential connections explicitly in the explanation and caveat, using basis=inference when substantive reasoning goes beyond explicit reporting.",
             "For worked_example, prefer an example supplied in Worker evidence. A constructed illustration must use basis=illustrative, state its assumptions, and cite the established method it illustrates. Do not invent unreported algorithm rules, empirical outputs or measured scores. If evidence is insufficient, use basis=unresolved and explain the gap rather than fabricate an example. not_applicable is reserved for an example that genuinely does not fit the paper, with a reason.",
             "For any core method section lacking sufficient evidence, use basis=unresolved, explain what is known and missing, and list material gaps in method_understanding.unresolved_questions. A paragraph marked unresolved can cite partial evidence. Do not fill absent details from general knowledge.",

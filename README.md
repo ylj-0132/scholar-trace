@@ -58,11 +58,12 @@ local PDF
                       -> Terra Planner -> Grok web search -> Terra Auditor
 ```
 
-The controller is deterministic even though the role outputs are model
-generated. Context ownership is asymmetric: the first Master call gets a
-two-page overview, later Master calls get incremental structured state including
-each finding's complete Worker evidence items and source locators,
-Evidence sees only selected pages, and Synthesis writes from the audit history
+DeepSeek Harness (DSH) runs the Master in a root session. The Master calls
+`audit_action` to launch child sessions. ScholarTrace checks the action,
+enforces the reading budget and commits each completed round. The Master starts
+with a two-page overview. Its successful tool replies carry the round checkpoint,
+including findings, Worker evidence and source locators. Each Evidence session
+reads the pages its own Locator selected. Synthesis writes from the audit history
 without rereading the full paper. Web evidence is isolated in a separate,
 post-hoc workflow so it cannot silently change the paper-only trace.
 
@@ -101,16 +102,36 @@ Requires Python 3.11 or newer.
 python -m pip install -e ".[dev]"
 ```
 
-Set `OPENAI_API_KEY` in a local `.env` file or in the environment before a real
-audit. Set `OPENAI_API_BASE` as well when using an OpenAI-compatible gateway.
-The optional external audit also needs `OPENROUTER_API_KEY`. The sample variable
-names are in [.env.example](.env.example); do not commit credentials.
+The install includes the pinned DeepSeek Harness SDK. For the default audit,
+set `OPENAI_API_BASE` to your OpenAI-compatible gateway's API root (typically
+ending in `/v1`) and `OPENAI_API_KEY` to its key. An existing
+`LITELLM_API_BASE` takes precedence over `OPENAI_API_BASE`. The gateway must
+serve the configured models and accept page images for Evidence. Set
+`SCHOLARTRACE_DSH_MODEL` to run every role on one model. The optional
+external audit also needs `OPENROUTER_API_KEY`. See [.env.example](.env.example).
 
 ## Run one audit
 
 ```bash
-scholar-trace audit paper/example.pdf --output data/audits/example
+scholar-trace audit paper/example.pdf --output data/local-dsh-audit/example
 ```
+
+DSH uses OpenAI Chat Completions with the shared gateway above. To select a
+dedicated DSH gateway, set both `SCHOLARTRACE_DSH_BASE_URL` and
+`SCHOLARTRACE_DSH_API_KEY`. Set `SCHOLARTRACE_DSH_PROTOCOL=openai-completions`
+for Chat Completions or `messages` for Messages. Existing dedicated DSH
+configurations that omit the protocol use Messages. To run the Python
+controller explicitly, use a fresh output directory:
+
+```bash
+scholar-trace audit paper/example.pdf --backend python --output data/audits/example-python
+```
+
+The DSH output directory contains native session logs and PDF attachments.
+Open `evidence-trace.json` to follow a report source to its child session,
+PDF page and read event. Keep the full directory local. To replay the
+LightMem verification with a localhost scripted model, use the
+[offline verification instructions](variants/dsh-audit/README.md).
 
 `--output` is create-once: the command refuses an existing directory.
 `--worker-parallelism {1,2,3,4}` defaults to `2`. The optional second Reflection
@@ -146,9 +167,9 @@ behavior; the older anchor-only focused/routing implementations are removed.
 Historical manifests and sent prompts keep their original names and hashes.
 See [formalization and cleanup](docs/V20_FORMALIZATION.md).
 
-The current reading revision uses `master-v30-complementary-evidence`,
+The Python backend records `master-v30-complementary-evidence`,
 `locator-v9-reading-rubric`, `evidence-v18-traceable-context`,
-`reflection-v15-unconfirmed-scope` and `synthesis-v17-advisory-details` in new
+`reflection-v15-unconfirmed-scope` and `synthesis-v18-accessible-method` in new
 manifests, with `rubric_version=paper-reading-12-v1` and
 `rubric_content_version=rubric-content-v3-advisory`.
 The v20 controller and Reflection input policies remain in use.
@@ -171,8 +192,8 @@ than full history in that one fixed case while preserving the main judgment.
 Full history also performed well. This is evidence of context efficiency in
 one example, not a stable improvement in capability or end-to-end performance.
 
-For a prompt-cache experiment, keep the default `--prompt-layout standard` or
-select `--prompt-layout cache-friendly`. The latter now sends explicit cache
+DSH uses `--prompt-layout standard`. For a prompt-cache experiment, select
+`--backend python` and compare `standard` with `--prompt-layout cache-friendly`. The latter sends explicit cache
 parameters and marks the ends of the role system prompt and reusable JSON prefix
 with cache breakpoints. The current `explicit-breakpoints-v3` layout keeps phase
 and task-context instructions outside the reusable prefix; dynamic state and
@@ -190,8 +211,7 @@ unverified.
 
 An audit writes:
 
-- `manifest.json` — frozen models, prompt-version labels, input hash, and
-  configuration;
+- `manifest.json` — selected runtime and models, input and source hashes, and configuration;
 - `progress.json` — current terminal-safe progress status;
 - `result.json` — final trace or a safe failure record.
 
@@ -221,7 +241,10 @@ paper-only source result is never modified.
 
 ## Repository layout
 
-- `paper_agent.py` contains the deterministic adaptive loop and trace types.
+- `dsh_backend.py` and `dsh/` run the default session tree, tools and checkpoints.
+- `dsh_result.py` projects native checkpoints into the report. `dsh_recovery.py`
+  inspects the saved sessions and resumes supported checkpoints.
+- `paper_agent.py` contains the Python controller and trace types.
 - `paper_agent_runtime.py` contains role prompts, context construction, and LLM
   adapters.
 - `experiment.py` is the supported local-PDF runner.

@@ -4,7 +4,7 @@ Experiment paths in this document identify local historical records; the raw
 results, wire captures and paper PDFs are not included in the public repository.
 Later dated observations supplement the earlier validation stages below.
 
-ScholarTrace keeps `--prompt-layout standard` as the default and offers
+The Python backend keeps `--prompt-layout standard` as the default and offers
 `--prompt-layout cache-friendly` as an experiment. The cached group now requests
 explicit caching and sets prefix breakpoints. The standard group sends no cache
 controls and can still receive provider cache hits; it is not an explicitly
@@ -95,8 +95,8 @@ configured. Each output directory must be new. The third command is offline and
 only reads saved results and their adjacent manifests.
 
 ```bash
-scholar-trace audit paper/example.pdf --output data/audits/layout-standard-01 --prompt-layout standard
-scholar-trace audit paper/example.pdf --output data/audits/layout-friendly-01 --prompt-layout cache-friendly
+scholar-trace audit paper/example.pdf --backend python --output data/audits/layout-standard-01 --prompt-layout standard
+scholar-trace audit paper/example.pdf --backend python --output data/audits/layout-friendly-01 --prompt-layout cache-friendly
 python -m deep_research.audit_comparison data/audits/layout-standard-01/result.json data/audits/layout-friendly-01/result.json --rates rates.json
 ```
 

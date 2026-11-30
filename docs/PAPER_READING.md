@@ -85,6 +85,16 @@ parallelism, and combined-action snapshot isolation are unchanged.
 
 ## Method output and traceability
 
+As of September 22, `synthesis-v18-accessible-method` asks for clear explanations
+for readers with basic technical knowledge who have not read the paper. It
+introduces each module's purpose before its operation, defines terms and symbols
+on first use, and connects inputs, intermediate states and outputs in execution
+order. Simpler wording must preserve essential parameters, branches, scope and
+uncertainty; examples retain their paper/illustrative distinction. This is a
+presentation instruction within the existing Synthesis call, not a new flow or
+output schema. Earlier experiments retain their original prompts and do not
+measure this wording update.
+
 New history-only Synthesis outputs `final_judgment.method_understanding` with
 `sections` and `unresolved_questions`. Sections use the first five routing IDs
 above plus `worked_example`, in that order. Each section contains:

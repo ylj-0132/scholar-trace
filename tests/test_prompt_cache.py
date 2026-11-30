@@ -106,7 +106,8 @@ def test_cli_layout_reaches_runtime_and_saved_manifest(monkeypatch, tmp_path, la
     paper = tmp_path / "paper.pdf"
     paper.write_bytes(b"%PDF-1.4")
     output = tmp_path / "run"
-    assert cli.main(["audit", str(paper), "--output", str(output), "--prompt-layout", layout, "--reflection-context", context]) == 0
+    assert cli.main(["audit", str(paper), "--backend", "python", "--output", str(output),
+                     "--prompt-layout", layout, "--reflection-context", context]) == 0
     assert captured["prompt_layout"] == layout
     assert captured["reflection_context_mode"] == context
     manifest = json.loads((output / "manifest.json").read_text())

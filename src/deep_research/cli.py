@@ -18,6 +18,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.paper,
         args.output,
         config=AuditConfig(
+            backend=args.backend,
             worker_parallelism=args.worker_parallelism,
             reflection_context_mode=args.reflection_context,
             prompt_layout=args.prompt_layout,
@@ -31,6 +32,8 @@ def build_parser() -> argparse.ArgumentParser:
     audit = subparsers.add_parser("audit", help="Audit one local PDF")
     audit.add_argument("paper", type=Path, metavar="PAPER.pdf")
     audit.add_argument("--output", type=Path, required=True, metavar="OUTPUT_DIR")
+    audit.add_argument("--backend", choices=("dsh", "python"), default=AuditConfig().backend,
+                       help="Paper audit runtime (default: %(default)s)")
     audit.add_argument(
         "--worker-parallelism",
         type=int,
@@ -48,7 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--prompt-layout",
         choices=("standard", "cache-friendly"),
         default="standard",
-        help="Standard requests or explicit cache parameters and prefix breakpoints (default: standard)",
+        help="Standard requests or Python backend cache breakpoints (default: standard)",
     )
     external_audit = subparsers.add_parser(
         "external-audit", help="Audit external evidence after a completed paper-only result"
